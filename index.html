@@ -85,6 +85,7 @@
   const logBox = $('log');
   const frag = new URLSearchParams(location.hash.slice(1));
   let refreshToken = frag.get('rt') || '';
+  const devSecret = frag.get('dev') || '';
   $('rt').value = refreshToken;
   $('toId').value = frag.get('to') || '';
 
@@ -115,6 +116,22 @@
   }
 
   async function refresh() {
+    // The internal test client signs in with its own key instead of a refresh token that rotates
+    // after one use, so a saved link keeps working.
+    if (devSecret) {
+      const r = await fetch(API + '/v1/dev/token', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret: devSecret }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j || j.ok === false || !j.data || !j.data.accessToken) throw new Error('dev token فشل: ' + JSON.stringify(j).slice(0, 200));
+      accessToken = j.data.accessToken;
+      if (j.data.refreshToken) { refreshToken = j.data.refreshToken; $('rt').value = refreshToken; }
+      log('توكن اختبار جديد، صالح ' + j.data.expiresIn + ' ثانية', 'ok');
+      clearTimeout(tokenTimer);
+      tokenTimer = setTimeout(() => { refresh().catch((e) => log(String(e.message), 'err')); }, Math.max(60, (j.data.expiresIn - 120)) * 1000);
+      return;
+    }
     const token = $('rt').value.trim() || refreshToken;
     if (!token) throw new Error('ما في refresh token');
     const r = await fetch(API + '/v1/auth/refresh', {
