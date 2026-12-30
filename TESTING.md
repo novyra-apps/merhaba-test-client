@@ -55,6 +55,15 @@ sign in as them without a password or a token.
 The cloud browser has no camera or microphone, so the client builds a synthetic stream instead:
 a moving test pattern and a 440 Hz tone. A phone on the other side sees and hears real media.
 
+## Rules while the rig is in use
+
+- The test admin is `moderator`, but it acts **only on test accounts** (`test-peer`, `test-admin`).
+  No action, sanction or edit on the owner's real account or on any real user, not even to try it
+  out. When a case needs a "real user", create another fake test account and use that.
+- If an action on a non-test account is ever unavoidable: stop and ask first.
+- When the current round of testing is over: unset `DEV_TOKEN_SECRET` and `DEV_TEST_USER_ID` on the
+  server, and put the test admin back on a narrower role (`support`).
+
 ## Limits and isolation
 
 - The test peer is an ordinary account: it sees only what any account sees, and only when it is
