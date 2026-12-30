@@ -66,6 +66,10 @@
           <input id="toId" placeholder="00000000-0000-0000-0000-000000000000">
         </div>
         <div class="field" style="flex:1;min-width:160px">
+          <label>رمز الدخول (٦ خانات، مرة وحدة)</label>
+          <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="000000">
+        </div>
+        <div class="field" style="flex:1;min-width:160px">
           <label>refresh token (إذا مش باللينك)</label>
           <input id="rt" placeholder="…">
         </div>
@@ -119,6 +123,24 @@
   }
 
   async function refresh() {
+    // A one-time code is the way in for anyone who was handed the link in a message: it is safe to
+    // send because it works once and dies within the hour.
+    const code = ($('code').value || '').trim();
+    if (code) {
+      const r = await fetch(API + '/v1/dev/token', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j || j.ok === false || !j.data || !j.data.accessToken) throw new Error('الرمز ما اشتغل: ' + JSON.stringify(j).slice(0, 160));
+      accessToken = j.data.accessToken;
+      if (j.data.refreshToken) { refreshToken = j.data.refreshToken; $('rt').value = refreshToken; }
+      $('code').value = '';
+      log('دخلت بالرمز. توكن صالح ' + j.data.expiresIn + ' ثانية', 'ok');
+      clearTimeout(tokenTimer);
+      tokenTimer = setTimeout(() => { refresh().catch((e) => log(String(e.message), 'err')); }, Math.max(60, (j.data.expiresIn - 120)) * 1000);
+      return;
+    }
     // The internal test client signs in with its own key instead of a refresh token that rotates
     // after one use, so a saved link keeps working.
     if (devSecret) {
