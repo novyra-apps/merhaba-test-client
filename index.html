@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merhaba test peer</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: #10131a; color: #e6e9ef; }
+  header { padding: 12px 16px; background: #171c26; border-bottom: 1px solid #26303f; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid #33415a; background: #1f2734; color: #e6e9ef; cursor: pointer; }
+  button:hover:not(:disabled) { background: #27313f; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: #2b6cb0; border-color: #3b82f6; }
+  button.danger { background: #7f1d1d; border-color: #b91c1c; }
+  main { display: grid; grid-template-columns: 1fr 420px; gap: 12px; padding: 12px; height: calc(100vh - 58px); }
+  .videos { display: grid; grid-template-rows: 1fr 200px; gap: 10px; min-height: 0; }
+  .tile { position: relative; background: #000; border-radius: 12px; overflow: hidden; border: 1px solid #26303f; }
+  .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile span { position: absolute; inset-inline-start: 10px; top: 8px; background: #000a; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 12px; background: #171c26; border: 1px solid #26303f; border-radius: 12px; }
+  .chip { font-variant-numeric: tabular-nums; padding: 5px 10px; border-radius: 999px; background: #1f2734; border: 1px solid #2b3646; font-size: 12.5px; }
+  .chip b { color: #93c5fd; font-weight: 600; }
+  .chip.good { border-color: #15803d; } .chip.bad { border-color: #b91c1c; }
+  .side { display: grid; grid-template-rows: auto 1fr; gap: 10px; min-height: 0; }
+  #log { background: #0b0e14; border: 1px solid #26303f; border-radius: 12px; padding: 10px; overflow: auto; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  .in { color: #7dd3fc; } .out { color: #fcd34d; } .err { color: #fca5a5; } .ok { color: #86efac; } .dim { color: #64748b; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid #33415a; background: #0b0e14; color: #e6e9ef; width: 100%; }
+  .field { display: grid; gap: 4px; }
+  .field label { font-size: 12px; color: #94a3b8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Merhaba — عميل اختبار</h1>
+  <button id="btnConnect" class="primary">اتصال</button>
+  <button id="btnFind" disabled>بحث / مطابقة</button>
+  <button id="btnCall" disabled>اتصل على الصديق</button>
+  <button id="btnNext" disabled>التالي</button>
+  <button id="btnHangup" class="danger" disabled>إنهاء</button>
+</header>
+
+<main>
+  <section class="videos">
+    <div class="tile"><video id="remote" autoplay playsinline></video><span>الوارد</span></div>
+    <div class="tile"><video id="local" autoplay playsinline muted></video><span>الصادر</span></div>
+  </section>
+
+  <section class="side">
+    <div>
+      <div class="chips" style="margin-bottom:10px">
+        <span class="chip" id="chipWs">WS: <b>مفصول</b></span>
+        <span class="chip" id="chipIce">ICE: <b>—</b></span>
+        <span class="chip" id="chipAudio">صوت داخل: <b>0</b> بايت</span>
+        <span class="chip" id="chipAudioLevel">مستوى الصوت: <b>0</b></span>
+        <span class="chip" id="chipVideo">فيديو داخل: <b>0</b> بايت</span>
+        <span class="chip" id="chipOut">صادر: <b>0</b> بايت</span>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <div class="field" style="flex:1;min-width:160px">
+          <label>معرّف الصديق (toId)</label>
+          <input id="toId" placeholder="00000000-0000-0000-0000-000000000000">
+        </div>
+        <div class="field" style="flex:1;min-width:160px">
+          <label>refresh token (إذا مش باللينك)</label>
+          <input id="rt" placeholder="…">
+        </div>
+      </div>
+    </div>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const WS_URL = 'wss://merhaba-server.onrender.com/ws';
+  const API = 'https://merhaba-server.onrender.com';
+
+  const $ = (id) => document.getElementById(id);
+  const logBox = $('log');
+  const frag = new URLSearchParams(location.hash.slice(1));
+  let refreshToken = frag.get('rt') || '';
+  $('rt').value = refreshToken;
+  $('toId').value = frag.get('to') || '';
+
+  let accessToken = null, tokenTimer = null;
+  let ws = null, pc = null, session = null, isInitiator = false;
+  let iceServers = [], pendingIce = [], remoteSet = false;
+  let localStream = null, statsTimer = null, lastLogAt = 0;
+  let currentCallId = null;
+
+  function log(text, cls = '') {
+    const t = new Date().toLocaleTimeString('en-GB');
+    const line = document.createElement('div');
+    line.className = cls;
+    line.textContent = '[' + t + '] ' + text;
+    logBox.appendChild(line);
+    logBox.scrollTop = logBox.scrollHeight;
+    while (logBox.childElementCount > 500) logBox.removeChild(logBox.firstChild);
+  }
+
+  function chip(id, label, value, good) {
+    const el = $(id);
+    el.innerHTML = label + ': <b>' + value + '</b>';
+    el.classList.toggle('good', good === true);
+    el.classList.toggle('bad', good === false);
+  }
+
+  async function refresh() {
+    const token = $('rt').value.trim() || refreshToken;
+    if (!token) throw new Error('ما في refresh token');
+    const r = await fetch(API + '/v1/auth/refresh', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: token }),
+    });
+    const j = await r.json();
+    if (!r.ok || !j || j.ok === false || !j.data || !j.data.accessToken) {
+      throw new Error('refresh فشل: ' + JSON.stringify(j).slice(0, 200));
+    }
+    accessToken = j.data.accessToken;
+    if (j.data.refreshToken) { refreshToken = j.data.refreshToken; $('rt').value = refreshToken; }
+    log('توكن جديد، صالح ' + j.data.expiresIn + ' ثانية', 'ok');
+    clearTimeout(tokenTimer);
+    tokenTimer = setTimeout(() => { refresh().catch((e) => log(String(e.message), 'err')); }, Math.max(60, (j.data.expiresIn - 120)) * 1000);
+  }
+
+  function wsSend(obj) {
+    if (!ws || ws.readyState !== 1) { log('WS مقفول، ما انبعت: ' + obj.type, 'err'); return; }
+    ws.send(JSON.stringify(obj));
+    log('→ ' + JSON.stringify(obj).slice(0, 300), 'out');
+  }
+
+  async function connect() {
+    $('btnConnect').disabled = true;
+    try {
+      await refresh();
+      await openLocalMedia();
+      ws = new WebSocket(WS_URL);
+      ws.onopen = () => {
+        chip('chipWs', 'WS', 'مفتوح', true);
+        log('WS انفتح، بعت hello', 'ok');
+        wsSend({ type: 'hello', token: accessToken });
+      };
+      ws.onmessage = (ev) => {
+        let msg; try { msg = JSON.parse(ev.data); } catch { return log('رسالة مش JSON: ' + ev.data.slice(0, 120), 'err'); }
+        log('← ' + JSON.stringify(msg).slice(0, 400), 'in');
+        handle(msg);
+      };
+      ws.onclose = (ev) => {
+        chip('chipWs', 'WS', 'مفصول ' + ev.code, false);
+        log('WS انقفل: ' + ev.code + ' ' + (ev.reason || ''), 'err');
+        stopStats();
+      };
+      ws.onerror = () => log('خطأ WS', 'err');
+    } catch (e) {
+      log('فشل الاتصال: ' + e.message, 'err');
+      $('btnConnect').disabled = false;
+    }
+  }
+
+  async function openLocalMedia() {
+    if (localStream) return;
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: 640, height: 480 } });
+      $('local').srcObject = localStream;
+      log('كاميرا ومايك جاهزين', 'ok');
+    } catch (e) {
+      log('ما قدرت أفتح الكاميرا/المايك: ' + e.message + ' — بكمّل بلا وسائط', 'err');
+    }
+  }
+
+  function handle(msg) {
+    switch (msg.type) {
+      case 'ready':
+        iceServers = msg.iceServers || [];
+        log('ready — ICE servers: ' + iceServers.length + (iceServers.length ? ' (' + iceServers.map((s) => s.urls).flat().join(', ') + ')' : ''), iceServers.length ? 'ok' : 'err');
+        $('btnFind').disabled = false;
+        $('btnCall').disabled = false;
+        $('btnConnect').disabled = false;
+        break;
+      case 'queued':
+        log('بالطابور، بستنى مطابقة…', 'dim');
+        break;
+      case 'no_match':
+        log('ما لقى حدا مناسب لهلق (البحث لسا مفتوح)', 'dim');
+        break;
+      case 'matched':
+        session = msg.session || msg.room;
+        isInitiator = !!msg.initiator;
+        log('انطابقنا! session=' + session + ' initiator=' + isInitiator + ' peer=' + JSON.stringify(msg.peer || {}).slice(0, 160), 'ok');
+        $('btnNext').disabled = false; $('btnHangup').disabled = false;
+        startPeer();
+        break;
+      case 'signal':
+        onSignal(msg.data);
+        break;
+      case 'peer_left':
+        log('الطرف التاني خرج', 'dim');
+        closePeer();
+        break;
+      case 'call_invite':
+        currentCallId = msg.callId;
+        log('مكالمة واردة: ' + msg.callId + ' — بقبلها', 'ok');
+        acceptCall(msg.callId);
+        break;
+      case 'call_accepted':
+        log('الصديق قبل المكالمة — بعت join', 'ok');
+        wsSend({ type: 'join', callId: msg.callId });
+        break;
+      case 'call_declined': log('الصديق رفض', 'err'); break;
+      case 'call_cancelled': log('المكالمة انلغت', 'err'); break;
+      case 'call_no_answer': log('ما في جواب (انتهت الرنة)', 'err'); break;
+      case 'call_incomplete': log('المكالمة ما كملت', 'err'); break;
+      case 'call_waiting': log('مستني الطرف التاني يعمل join…', 'dim'); break;
+      case 'error':
+        log('خطأ من السيرفر: ' + msg.message, 'err');
+        break;
+      default:
+        log('رسالة مش معروفة: ' + msg.type, 'dim');
+    }
+  }
+
+  async function acceptCall(callId) {
+    try {
+      const r = await fetch(API + '/v1/calls/' + callId + '/accept', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: '{}',
+      });
+      const j = await r.json();
+      log('accept → ' + JSON.stringify(j).slice(0, 200), r.ok ? 'ok' : 'err');
+      if (r.ok) wsSend({ type: 'join', callId });
+    } catch (e) { log('accept فشل: ' + e.message, 'err'); }
+  }
+
+  async function callFriend() {
+    const toId = $('toId').value.trim();
+    if (!/^[0-9a-f-]{36}$/i.test(toId)) return log('معرّف الصديق مش صح', 'err');
+    try {
+      await refresh();
+      const r = await fetch(API + '/v1/calls/invite', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({ toId }),
+      });
+      const j = await r.json();
+      log('invite → ' + r.status + ' ' + JSON.stringify(j).slice(0, 240), r.ok ? 'ok' : 'err');
+      if (r.ok) currentCallId = j.data && j.data.id;
+    } catch (e) { log('invite فشل: ' + e.message, 'err'); }
+  }
+
+  function startPeer() {
+    closePeer();
+    remoteSet = false; pendingIce = [];
+    const cfg = { iceServers: iceServers.length ? iceServers : [{ urls: 'stun:stun.l.google.com:19302' }] };
+    pc = new RTCPeerConnection(cfg);
+    log('RTCPeerConnection انعمل بـ' + cfg.iceServers.length + ' ICE server', 'dim');
+
+    if (localStream) for (const t of localStream.getTracks()) pc.addTrack(t, localStream);
+
+    pc.ontrack = (ev) => {
+      $('remote').srcObject = ev.streams[0];
+      log('وصل تراك وارد: ' + ev.track.kind, 'ok');
+    };
+    pc.onicecandidate = (ev) => {
+      if (!ev.candidate) return;
+      wsSend({ type: 'signal', session, room: session, data: { kind: 'ice', sdpMid: ev.candidate.sdpMid, sdpMLineIndex: ev.candidate.sdpMLineIndex, candidate: ev.candidate.candidate } });
+    };
+    pc.oniceconnectionstatechange = () => {
+      const st = pc.iceConnectionState;
+      chip('chipIce', 'ICE', st, st === 'connected' || st === 'completed');
+      log('ICE: ' + st, st === 'failed' ? 'err' : '');
+      if (st === 'connected' || st === 'completed') { wsSend({ type: 'connected', session }); startStats(); }
+    };
+    pc.onconnectionstatechange = () => log('PC: ' + pc.connectionState);
+
+    if (isInitiator) {
+      pc.onnegotiationneeded = async () => {
+        try {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          wsSend({ type: 'signal', session, room: session, data: { kind: 'sdp', type: 'offer', sdp: offer.sdp } });
+          log('بعتت offer', 'ok');
+        } catch (e) { log('offer فشل: ' + e.message, 'err'); }
+      };
+    }
+    startStats();
+  }
+
+  async function onSignal(data) {
+    if (!data || !pc) return;
+    if (data.kind === 'sdp') {
+      try {
+        if (data.type === 'offer') {
+          await pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
+          remoteSet = true;
+          await flushIce();
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          wsSend({ type: 'signal', session, room: session, data: { kind: 'sdp', type: 'answer', sdp: answer.sdp } });
+          log('بعتت answer', 'ok');
+        } else {
+          await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
+          remoteSet = true;
+          await flushIce();
+          log('وصل answer', 'ok');
+        }
+      } catch (e) { log('SDP فشل: ' + e.message, 'err'); }
+    } else if (data.kind === 'ice') {
+      const c = { candidate: data.candidate, sdpMid: data.sdpMid, sdpMLineIndex: data.sdpMLineIndex };
+      if (!remoteSet) { pendingIce.push(c); return; }
+      try { await pc.addIceCandidate(c); } catch (e) { log('ICE candidate فشل: ' + e.message, 'err'); }
+    }
+  }
+
+  async function flushIce() {
+    while (pendingIce.length) {
+      const c = pendingIce.shift();
+      try { await pc.addIceCandidate(c); } catch (e) { log('ICE (مؤجل) فشل: ' + e.message, 'err'); }
+    }
+  }
+
+  function startStats() {
+    if (statsTimer) return;
+    statsTimer = setInterval(async () => {
+      if (!pc) return;
+      try {
+        const report = await pc.getStats();
+        let aIn = 0, vIn = 0, out = 0, level = 0, lost = 0;
+        report.forEach((s) => {
+          if (s.type === 'inbound-rtp' && s.kind === 'audio') { aIn = s.bytesReceived || 0; level = s.audioLevel != null ? s.audioLevel : level; lost = s.packetsLost || 0; }
+          if (s.type === 'inbound-rtp' && s.kind === 'video') vIn = s.bytesReceived || 0;
+          if (s.type === 'outbound-rtp') out += s.bytesSent || 0;
+        });
+        chip('chipAudio', 'صوت داخل', aIn + ' بايت', aIn > 0);
+        chip('chipAudioLevel', 'مستوى الصوت', (level || 0).toFixed(4), level > 0.001);
+        chip('chipVideo', 'فيديو داخل', vIn + ' بايت', vIn > 0);
+        chip('chipOut', 'صادر', out + ' بايت', out > 0);
+        const now = Date.now();
+        if (now - lastLogAt > 5000) {
+          lastLogAt = now;
+          log('stats: صوت ' + aIn + 'B (level ' + (level || 0).toFixed(4) + ', lost ' + lost + ') | فيديو ' + vIn + 'B | صادر ' + out + 'B | ICE ' + pc.iceConnectionState);
+        }
+      } catch { /* ignore */ }
+    }, 1000);
+  }
+  function stopStats() { clearInterval(statsTimer); statsTimer = null; }
+
+  function closePeer() {
+    stopStats();
+    if (pc) { try { pc.close(); } catch {} pc = null; }
+    session = null; isInitiator = false; remoteSet = false; pendingIce = [];
+    $('remote').srcObject = null;
+  }
+
+  function hangup() {
+    if (currentCallId) {
+      fetch(API + '/v1/calls/' + currentCallId + '/cancel', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken } }).catch(() => {});
+      currentCallId = null;
+    }
+    if (session) wsSend({ type: 'leave' });
+    closePeer();
+    $('btnNext').disabled = true; $('btnHangup').disabled = true;
+    log('أنهيت', 'dim');
+  }
+
+  $('btnConnect').onclick = connect;
+  $('btnFind').onclick = () => wsSend({ type: 'find', gender: 'any', countriesInclude: [], countriesExclude: [], languages: [] });
+  $('btnCall').onclick = callFriend;
+  $('btnNext').onclick = () => { closePeer(); wsSend({ type: 'next' }); };
+  $('btnHangup').onclick = hangup;
+
+  log('جاهز. حط الـrefresh token (أو خليه باللينك) واضغط اتصال.', 'dim');
+})();
+</script>
+</body>
+</html>
