@@ -36,6 +36,7 @@
 <body>
 <header>
   <h1>Merhaba — عميل اختبار</h1>
+  <span style="font-size:12px;color:#94a3b8;border:1px solid #33415a;border-radius:999px;padding:3px 10px">أداة اختبار داخلية — ليست نسخة للمستخدمين</span>
   <button id="btnConnect" class="primary">اتصال</button>
   <button id="btnFind" disabled>بحث / مطابقة</button>
   <button id="btnCall" disabled>اتصل على الصديق</button>
@@ -93,11 +94,14 @@
   let localStream = null, statsTimer = null, lastLogAt = 0;
   let currentCallId = null;
 
+  // TURN credentials reach the page in the ready message; they stay out of the log on screen.
+  const redact = (s) => String(s).replace(/"credential":"[^"]*"/g, '"credential":"***"').replace(/"username":"[^"]*"/g, '"username":"***"');
+
   function log(text, cls = '') {
     const t = new Date().toLocaleTimeString('en-GB');
     const line = document.createElement('div');
     line.className = cls;
-    line.textContent = '[' + t + '] ' + text;
+    line.textContent = '[' + t + '] ' + redact(text);
     logBox.appendChild(line);
     logBox.scrollTop = logBox.scrollHeight;
     while (logBox.childElementCount > 500) logBox.removeChild(logBox.firstChild);
@@ -169,8 +173,41 @@
       $('local').srcObject = localStream;
       log('كاميرا ومايك جاهزين', 'ok');
     } catch (e) {
-      log('ما قدرت أفتح الكاميرا/المايك: ' + e.message + ' — بكمّل بلا وسائط', 'err');
+      log('ما قدرت أفتح الكاميرا/المايك: ' + e.message + ' — بعمل وسائط صناعية (شاشة اختبار + نغمة)', 'err');
+      localStream = syntheticStream();
+      $('local').srcObject = localStream;
     }
+  }
+
+  /** A device-less peer still has to send something real: a moving test pattern and a tone. */
+  function syntheticStream() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 480;
+    const ctx = canvas.getContext('2d');
+    let n = 0;
+    setInterval(() => {
+      n++;
+      ctx.fillStyle = 'hsl(' + (n * 3 % 360) + ',60%,25%)';
+      ctx.fillRect(0, 0, 640, 480);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 64px sans-serif';
+      ctx.fillText(String(n), 40 + (n * 4) % 400, 240);
+      ctx.font = '20px sans-serif';
+      ctx.fillText('TEST PEER', 40, 60);
+    }, 100);
+    const stream = canvas.captureStream(10);
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      gain.gain.value = 0.05;
+      osc.frequency.value = 440;
+      const dest = ac.createMediaStreamDestination();
+      osc.connect(gain).connect(dest);
+      osc.start();
+      for (const t of dest.stream.getAudioTracks()) stream.addTrack(t);
+    } catch (e) { log('ما قدرت أعمل نغمة: ' + e.message, 'err'); }
+    return stream;
   }
 
   function handle(msg) {
