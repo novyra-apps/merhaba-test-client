@@ -96,7 +96,10 @@
   let currentCallId = null;
 
   // TURN credentials reach the page in the ready message; they stay out of the log on screen.
-  const redact = (s) => String(s).replace(/"credential":"[^"]*"/g, '"credential":"***"').replace(/"username":"[^"]*"/g, '"username":"***"');
+  const redact = (s) => String(s)
+    .replace(/"credential":"[^"]*"/g, '"credential":"***"')
+    .replace(/"username":"[^"]*"/g, '"username":"***"')
+    .replace(/"token":"[^"]*"/g, '"token":"***"');
 
   function log(text, cls = '') {
     const t = new Date().toLocaleTimeString('en-GB');
