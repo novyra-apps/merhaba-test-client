@@ -168,6 +168,7 @@ function connect() {
       log('MATCHED session=' + session + ' initiator=' + m.initiator + ' peer=' + JSON.stringify(m.peer || {}).slice(0, 200));
       startPeer();
     } else if (m.type === 'signal') {
+      if (!session && (m.session || m.room)) session = m.session || m.room;
       const d = m.data || {};
       if (d.kind === 'sdp') {
         await pc.setRemoteDescription(new RTCSessionDescription({ type: d.type, sdp: d.sdp }));
@@ -181,6 +182,15 @@ function connect() {
       } else if (d.kind === 'ice') {
         try { await pc.addIceCandidate(new RTCIceCandidate({ candidate: d.candidate, sdpMid: d.sdpMid, sdpMLineIndex: d.sdpMLineIndex })); } catch (e) { log('addIceCandidate: ' + e.message); }
       }
+    } else if (m.type === 'call_invite') {
+      // A friend call rings over the socket; it is accepted over HTTP and then joined here.
+      log('CALL INVITE ' + m.callId + ' from ' + JSON.stringify(m.peer || {}).slice(0, 160));
+      try {
+        const r = await fetch(API + '/v1/calls/' + m.callId + '/accept', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: '{}' });
+        const j = await r.json().catch(() => ({}));
+        log('accept -> ' + r.status + ' ' + JSON.stringify(j).slice(0, 160));
+        if (r.ok) { send({ type: 'join', callId: m.callId }); log('joined call ' + m.callId); }
+      } catch (e) { log('accept failed: ' + e.message); }
     } else if (m.type === 'peer_left') { log('peer left'); closePeer(); send({ type: 'find', gender: 'any', countriesInclude: [], countriesExclude: [], languages: [] }); }
   });
   ws.on('close', (c, r) => {
