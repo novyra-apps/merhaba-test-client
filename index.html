@@ -98,6 +98,12 @@
   let iceServers = [], pendingIce = [], remoteSet = false;
   let localStream = null, statsTimer = null, lastLogAt = 0;
   let currentCallId = null;
+  // A dropped socket must heal itself: the peer on the other side is a person waiting, not a page.
+  let wantedQueue = false;
+  let reconnectAttempt = 0;
+  let reconnectTimer = null;
+  let closingOnPurpose = false;
+  const FIND = { type: 'find', gender: 'any', countriesInclude: [], countriesExclude: [], languages: [] };
 
   // TURN credentials reach the page in the ready message; they stay out of the log on screen.
   const redact = (s) => String(s)
@@ -180,28 +186,52 @@
     log('→ ' + JSON.stringify(obj).slice(0, 300), 'out');
   }
 
+  function openWs() {
+    closingOnPurpose = false;
+    ws = new WebSocket(WS_URL);
+    ws.onopen = () => {
+      chip('chipWs', 'WS', 'مفتوح', true);
+      log('WS انفتح، بعت hello', 'ok');
+      wsSend({ type: 'hello', token: accessToken });
+    };
+    ws.onmessage = (ev) => {
+      let msg; try { msg = JSON.parse(ev.data); } catch { return log('رسالة مش JSON: ' + ev.data.slice(0, 120), 'err'); }
+      log('← ' + JSON.stringify(msg).slice(0, 400), 'in');
+      handle(msg);
+    };
+    ws.onclose = (ev) => {
+      chip('chipWs', 'WS', 'مفصول ' + ev.code, false);
+      log('WS انقفل: ' + ev.code + ' ' + (ev.reason || ''), 'err');
+      stopStats();
+      if (!closingOnPurpose) scheduleReconnect();
+    };
+    ws.onerror = () => log('خطأ WS', 'err');
+  }
+
+  /** Backoff 1s, 2s, 4s, 8s, then every 10s; the queue is rejoined on its own once the socket is back. */
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    const wait = [1000, 2000, 4000, 8000][reconnectAttempt] || 10000;
+    reconnectAttempt++;
+    log('بعيد الاتصال بعد ' + (wait / 1000) + ' ثانية (محاولة ' + reconnectAttempt + ')', 'dim');
+    reconnectTimer = setTimeout(async () => {
+      try {
+        await refresh();
+        openWs();
+      } catch (e) {
+        log('إعادة الاتصال فشلت: ' + e.message, 'err');
+        scheduleReconnect();
+      }
+    }, wait);
+  }
+
   async function connect() {
     $('btnConnect').disabled = true;
     try {
       await refresh();
       await openLocalMedia();
-      ws = new WebSocket(WS_URL);
-      ws.onopen = () => {
-        chip('chipWs', 'WS', 'مفتوح', true);
-        log('WS انفتح، بعت hello', 'ok');
-        wsSend({ type: 'hello', token: accessToken });
-      };
-      ws.onmessage = (ev) => {
-        let msg; try { msg = JSON.parse(ev.data); } catch { return log('رسالة مش JSON: ' + ev.data.slice(0, 120), 'err'); }
-        log('← ' + JSON.stringify(msg).slice(0, 400), 'in');
-        handle(msg);
-      };
-      ws.onclose = (ev) => {
-        chip('chipWs', 'WS', 'مفصول ' + ev.code, false);
-        log('WS انقفل: ' + ev.code + ' ' + (ev.reason || ''), 'err');
-        stopStats();
-      };
-      ws.onerror = () => log('خطأ WS', 'err');
+      reconnectAttempt = 0;
+      openWs();
     } catch (e) {
       log('فشل الاتصال: ' + e.message, 'err');
       $('btnConnect').disabled = false;
@@ -260,14 +290,19 @@
         $('btnFind').disabled = false;
         $('btnCall').disabled = false;
         $('btnConnect').disabled = false;
+        reconnectAttempt = 0;
+        // A reconnect comes back as a brand-new socket, so the queue membership has to be asked for again.
+        if (wantedQueue && !session) wsSend(FIND);
         break;
       case 'queued':
+        wantedQueue = true;
         log('بالطابور، بستنى مطابقة…', 'dim');
         break;
       case 'no_match':
         log('ما لقى حدا مناسب لهلق (البحث لسا مفتوح)', 'dim');
         break;
       case 'matched':
+        wantedQueue = false;
         session = msg.session || msg.room;
         isInitiator = !!msg.initiator;
         log('انطابقنا! session=' + session + ' initiator=' + isInitiator + ' peer=' + JSON.stringify(msg.peer || {}).slice(0, 160), 'ok');
@@ -446,7 +481,7 @@
   }
 
   $('btnConnect').onclick = connect;
-  $('btnFind').onclick = () => wsSend({ type: 'find', gender: 'any', countriesInclude: [], countriesExclude: [], languages: [] });
+  $('btnFind').onclick = () => { wantedQueue = true; wsSend(FIND); };
   $('btnCall').onclick = callFriend;
   $('btnNext').onclick = () => { closePeer(); wsSend({ type: 'next' }); };
   $('btnHangup').onclick = hangup;
